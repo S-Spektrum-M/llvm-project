@@ -8548,6 +8548,8 @@ private:
   /// \endverbatim
   ///
   bool isCXXDeclarationStatement(bool DisambiguatingWithExpression = false);
+  bool isConciseLambdaExpression();
+  ExprResult ParseConciseLambdaExpression();
 
   /// isCXXSimpleDeclaration - C++-specialized function that disambiguates
   /// between a simple-declaration or an expression-statement.

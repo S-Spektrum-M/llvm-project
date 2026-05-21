@@ -2005,6 +2005,27 @@ ExprResult Sema::ActOnLambdaExpr(SourceLocation StartLoc, Stmt *Body) {
   return BuildLambdaExpr(StartLoc, Body->getEndLoc());
 }
 
+ExprResult Sema::ActOnConciseLambdaExpr(SourceLocation StartLoc, Expr *BodyExpr) {
+  // Wrap BodyExpr in a ReturnStmt.
+  StmtResult Return = BuildReturnStmt(BodyExpr->getBeginLoc(), BodyExpr);
+  if (Return.isInvalid()) {
+    ActOnLambdaError(StartLoc, getCurScope());
+    return ExprError();
+  }
+
+  // Wrap that in a CompoundStmt.
+  SmallVector<Stmt *, 1> Statements;
+  Statements.push_back(Return.get());
+  StmtResult Compound = ActOnCompoundStmt(BodyExpr->getBeginLoc(), BodyExpr->getEndLoc(), Statements, /*isStmtExpr=*/false);
+  if (Compound.isInvalid()) {
+    ActOnLambdaError(StartLoc, getCurScope());
+    return ExprError();
+  }
+
+  // Finish function body and build the LambdaExpr using the standard ActOnLambdaExpr!
+  return ActOnLambdaExpr(StartLoc, Compound.get());
+}
+
 static LambdaCaptureDefault
 mapImplicitCaptureStyle(CapturingScopeInfo::ImplicitCaptureStyle ICS) {
   switch (ICS) {

@@ -3716,3 +3716,160 @@ ExprResult Parser::ParseBuiltinBitCast() {
   return Actions.ActOnBuiltinBitCastExpr(KWLoc, DeclaratorInfo, Operand,
                                          T.getCloseLocation());
 }
+
+ExprResult Parser::ParseConciseLambdaExpression() {
+  assert(Tok.is(tok::l_paren) && "Not at '('");
+  SourceLocation LambdaBeginLoc = Tok.getLocation();
+  PrettyStackTraceLoc CrashInfo(PP.getSourceManager(), LambdaBeginLoc,
+                                "concise lambda expression parsing");
+
+  LambdaIntroducer Intro;
+  Intro.Range = SourceRange(LambdaBeginLoc, LambdaBeginLoc);
+
+  DeclSpec DS(AttrFactory);
+  Declarator D(DS, ParsedAttributesView::none(), DeclaratorContext::LambdaExpr);
+  TemplateParameterDepthRAII CurTemplateDepthTracker(TemplateParameterDepth);
+
+  ParseScope LambdaScope(this, Scope::LambdaScope | Scope::DeclScope |
+                                   Scope::FunctionDeclarationScope |
+                                   Scope::FunctionPrototypeScope);
+
+  Actions.PushLambdaScope();
+  Actions.ActOnLambdaExpressionAfterIntroducer(Intro, getCurScope());
+
+  BalancedDelimiterTracker T(*this, tok::l_paren);
+  T.consumeOpen();
+  SourceLocation LParenLoc = T.getOpenLocation();
+
+  ParseScope Prototype(this, Scope::FunctionPrototypeScope |
+                                 Scope::FunctionDeclarationScope |
+                                 Scope::DeclScope);
+
+  SmallVector<DeclaratorChunk::ParamInfo, 16> ParamInfo;
+  
+  if (Tok.isNot(tok::r_paren)) {
+    Actions.RecordParsingTemplateParameterDepth(
+        CurTemplateDepthTracker.getOriginalDepth());
+
+    while (true) {
+      if (Tok.is(tok::identifier) && NextToken().isOneOf(tok::comma, tok::r_paren)) {
+        // Bare identifier -> auto&& param
+        IdentifierInfo *ParmII = Tok.getIdentifierInfo();
+        SourceLocation ParmNDLoc = Tok.getLocation();
+        ConsumeToken();
+
+        DeclSpec DSParam(AttrFactory);
+        const char *PrevSpec = nullptr;
+        unsigned DiagID;
+        DSParam.SetTypeSpecType(DeclSpec::TST_auto, ParmNDLoc, PrevSpec, DiagID,
+                               Actions.getASTContext().getPrintingPolicy());
+
+        Declarator ParmDeclarator(DSParam, ParsedAttributesView::none(),
+                                  DeclaratorContext::LambdaExprParameter);
+        ParmDeclarator.SetIdentifier(ParmII, ParmNDLoc);
+        ParmDeclarator.AddTypeInfo(
+            DeclaratorChunk::getReference(0, ParmNDLoc, /*lvalue=*/false),
+            ParsedAttributes(AttrFactory), ParmNDLoc);
+
+        Decl *Param = Actions.ActOnParamDeclarator(getCurScope(), ParmDeclarator, SourceLocation());
+        ParamInfo.push_back(DeclaratorChunk::ParamInfo(ParmII, ParmNDLoc, Param, nullptr));
+      } else {
+        // Explicit standard parameter
+        SourceLocation DSStart = Tok.getLocation();
+        DeclSpec DSParam(AttrFactory);
+        ParsedAttributes ArgDeclAttrs(AttrFactory);
+        ParsedAttributes ArgDeclSpecAttrs(AttrFactory);
+
+        MaybeParseCXX11Attributes(ArgDeclAttrs);
+        MaybeParseMicrosoftAttributes(ArgDeclSpecAttrs);
+
+        ParsedTemplateInfo TemplateInfo;
+        ParseDeclarationSpecifiers(DSParam, TemplateInfo, AS_none,
+                                   DeclSpecContext::DSC_normal,
+                                   /*LateAttrs=*/nullptr,
+                                   ImplicitTypenameContext::Yes);
+
+        DSParam.takeAttributesAppendingingFrom(ArgDeclSpecAttrs);
+
+        Declarator ParmDeclarator(DSParam, ArgDeclAttrs,
+                                  DeclaratorContext::LambdaExprParameter);
+        ParseDeclarator(ParmDeclarator);
+        MaybeParseGNUAttributes(ParmDeclarator);
+
+        if (Tok.is(tok::kw_requires)) {
+          Diag(Tok, diag::err_requires_clause_on_declarator_not_declaring_a_function);
+          ConsumeToken();
+          ParseConstraintLogicalOrExpression(/*IsTrailingRequiresClause=*/true);
+        }
+
+        const IdentifierInfo *ParmII = ParmDeclarator.getIdentifier();
+        std::unique_ptr<CachedTokens> DefArgToks;
+
+        if (DSParam.isEmpty() && ParmDeclarator.getIdentifier() == nullptr &&
+            ParmDeclarator.getNumTypeObjects() == 0) {
+          Diag(DSStart, diag::err_missing_param);
+        } else {
+          Decl *Param = Actions.ActOnParamDeclarator(getCurScope(), ParmDeclarator, SourceLocation());
+          ParamInfo.push_back(DeclaratorChunk::ParamInfo(ParmII, ParmDeclarator.getIdentifierLoc(), Param, std::move(DefArgToks)));
+        }
+      }
+
+      if (Tok.is(tok::comma)) {
+        ConsumeToken();
+      } else {
+        break;
+      }
+    }
+
+    if (Actions.getCurGenericLambda())
+      CurTemplateDepthTracker.setAddedDepth(1);
+  }
+
+  T.consumeClose();
+  SourceLocation RParenLoc = T.getCloseLocation();
+
+  SourceLocation NoLoc;
+  SourceLocation FunLocalRangeEnd = RParenLoc;
+  TypeResult TrailingReturnType;
+  SourceLocation TrailingReturnTypeLoc;
+  ParsedAttributes Attributes(AttrFactory);
+  
+  Actions.ActOnLambdaClosureParameters(getCurScope(), ParamInfo);
+  Actions.ActOnLambdaClosureQualifiers(Intro, NoLoc);
+
+  D.AddTypeInfo(DeclaratorChunk::getFunction(
+                    /*HasProto=*/true,
+                    /*IsAmbiguous=*/false, LParenLoc, ParamInfo.data(),
+                    ParamInfo.size(), /*EllipsisLoc=*/NoLoc, RParenLoc,
+                    /*RefQualifierIsLvalueRef=*/true,
+                    /*RefQualifierLoc=*/NoLoc, /*MutableLoc=*/NoLoc, EST_None,
+                    /*ESpecRange=*/SourceRange(), /*DynamicExceptions=*/nullptr,
+                    /*DynamicExceptionRanges=*/nullptr, /*NumExceptions=*/0,
+                    /*NoexceptExpr=*/nullptr,
+                    /*ExceptionSpecTokens*/ nullptr,
+                    /*DeclsInPrototype=*/{}, LParenLoc, FunLocalRangeEnd, D,
+                    TrailingReturnType, TrailingReturnTypeLoc, &DS),
+                std::move(Attributes), FunLocalRangeEnd);
+
+  Prototype.Exit();
+
+  unsigned ScopeFlags = Scope::BlockScope | Scope::FnScope | Scope::DeclScope |
+                        Scope::CompoundStmtScope;
+  ParseScope BodyScope(this, ScopeFlags);
+
+  Actions.ActOnStartOfLambdaDefinition(Intro, D, DS);
+
+  assert(Tok.is(tok::equalarrow) && "Not at '=>'");
+  ConsumeToken();
+
+  ExprResult BodyExpr = ParseAssignmentExpression();
+  BodyScope.Exit();
+  LambdaScope.Exit();
+
+  if (BodyExpr.isInvalid()) {
+    Actions.ActOnLambdaError(LambdaBeginLoc, getCurScope());
+    return ExprError();
+  }
+
+  return Actions.ActOnConciseLambdaExpr(LambdaBeginLoc, BodyExpr.get());
+}

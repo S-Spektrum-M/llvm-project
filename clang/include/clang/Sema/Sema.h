@@ -9266,6 +9266,10 @@ public:
   /// was successfully completed.
   ExprResult ActOnLambdaExpr(SourceLocation StartLoc, Stmt *Body);
 
+  /// ActOnConciseLambdaExpr - This is called when a concise lambda expression
+  /// is successfully parsed, to wrap the body in a return statement and build the lambda.
+  ExprResult ActOnConciseLambdaExpr(SourceLocation StartLoc, Expr *BodyExpr);
+
   /// Does copying/destroying the captured variable have side effects?
   bool CaptureHasSideEffects(const sema::Capture &From);
 

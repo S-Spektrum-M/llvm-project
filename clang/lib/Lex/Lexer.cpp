@@ -4453,6 +4453,9 @@ LexStart:
 
       Kind = tok::equalequal;
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
+    } else if (Char == '>') {
+      Kind = tok::equalarrow;
+      CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
     } else {
       Kind = tok::equal;
     }

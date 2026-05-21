@@ -2049,3 +2049,22 @@ Parser::TPResult Parser::isExplicitBool() {
   // Might be explicit(bool) or a parenthesized constructor name.
   return TPResult::Ambiguous;
 }
+
+bool Parser::isConciseLambdaExpression() {
+  assert(Tok.is(tok::l_paren) && "Not at '('");
+  unsigned ParenDepth = 1;
+  for (unsigned i = 1; ; ++i) {
+    const Token &T = GetLookAheadToken(i);
+    if (T.isOneOf(tok::eof, tok::semi, tok::l_brace, tok::r_brace))
+      return false;
+    if (T.is(tok::l_paren))
+      ++ParenDepth;
+    else if (T.is(tok::r_paren)) {
+      --ParenDepth;
+      if (ParenDepth == 0) {
+        return GetLookAheadToken(i + 1).is(tok::equalarrow);
+      }
+    }
+  }
+  return false;
+}

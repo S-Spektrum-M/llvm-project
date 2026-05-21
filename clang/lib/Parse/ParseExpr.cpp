@@ -771,6 +771,9 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
   // by postfix exprs should set AllowSuffix to false.
   switch (SavedKind) {
   case tok::l_paren: {
+    if (getLangOpts().CPlusPlus && isConciseLambdaExpression()) {
+      return ParseConciseLambdaExpression();
+    }
     // If this expression is limited to being a unary-expression, the paren can
     // not start a cast expression.
     ParenParseOption ParenExprType;
